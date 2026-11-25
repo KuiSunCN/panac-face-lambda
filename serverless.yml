@@ -1,0 +1,189 @@
+
+service: monitorFM
+
+provider:
+  name: aws
+  runtime: nodejs10.x
+  memorySize: 1024
+  timeout: 60
+  region: ap-northeast-1
+  environment:
+    TZ: 'Asia/Tokyo'
+    mysql_connstr: ${env:mysql_connstr}
+    jwt_secret: ${env:jwt_secret}
+    S3_SECRET: ${env:S3_SECRET}
+    S3_BUCKET: ${env:S3_BUCKET}     
+
+functions:
+
+  validate_c:
+    handler: src/auth-handler.validateToken_c
+
+  auth:
+    handler: src/auth-handler.auth
+    events:
+      - http:
+          path: /mng/auth
+          method: post
+          cors: true
+
+  queryMaster:
+    handler: src/master-handler.query
+    events:
+      - http:
+          path: /mng/master
+          method: get
+          cors: true
+          authorizer:
+            name: validate_c
+
+  updateMaster:
+    handler: src/master-handler.update
+    events:
+      - http:
+          path: /mng/master
+          method: post
+          cors: true
+          authorizer:
+            name: validate_c
+
+  deleteMaster:
+    handler: src/master-handler.delete
+    events:
+      - http:
+          path: /mng/master
+          method: delete
+          cors: true
+          authorizer:
+            name: validate_c
+
+  queryInfo:
+    handler: src/info-handler.query
+    events:
+      - http:
+          path: /mng/info
+          method: get
+          cors: true
+          authorizer:
+            name: validate_c
+
+  updateInfo:
+    handler: src/info-handler.update
+    events:
+      - http:
+          path: /mng/info
+          method: post
+          cors: true
+          authorizer:
+            name: validate_c
+
+  deleteInfo:
+    handler: src/info-handler.delete
+    events:
+      - http:
+          path: /mng/info
+          method: delete
+          cors: true
+          authorizer:
+            name: validate_c
+
+  clientAuth: 
+    handler: src/auth-handler.clientAuth
+    events:
+      - http:
+          path: /ios/login
+          method: post
+          cors: true
+
+  postHistIOS:
+    handler: src/info-handler.iosPostHistIOS
+    events:
+      - http:
+          path: /ios/capture_history
+          method: post
+          cors: true
+          authorizer:
+            name: validate_c
+
+  postImgIOS:
+    handler: src/info-handler.iosPostImgIOS
+    events:
+      - http:
+          path: /ios/capture_image
+          method: post
+          cors: true
+          authorizer:
+            name: validate_c
+
+  getStatusIOS:
+    handler: src/info-handler.iosGetStatus
+    events:
+      - http:
+          path: /ios/latest_status/{id}
+          method: get
+          cors: true
+          authorizer:
+            name: validate_c
+
+  getEmpsByLocation: 
+    handler: src/info-handler.iosGetEmpsByLocation
+    events:
+      - http:
+          path: /ios/employee_of_location/{id}
+          method: get
+          cors: true
+          request: 
+            parameters: 
+              paths: 
+                id: true
+          authorizer:
+            name: validate_c
+
+  getCameraList: 
+    handler: src/info-handler.iosGetCameraList
+    events:
+      - http:
+          path: /ios/camera_list
+          method: get
+          cors: true
+          authorizer:
+            name: validate_c
+
+  upload:
+    handler: src/info-handler.upload
+    events:
+      - http:
+          path: /img
+          method: post
+          cors: true
+
+  uploadEmpImg:
+    handler: src/info-handler.uploadEmpimg
+    events:
+      - http:
+          path: /uploadEmpimg
+          method: post
+          cors: true
+
+  postJson:
+    handler: src/info-handler.postJson
+    events:
+      - http:
+          path: /cam/{id}
+          method: post
+          cors: true
+
+  processS3:
+    handler: src/s3-handler.process
+    events:
+      - schedule: rate(1 minute)
+
+  processCompare:
+    handler: src/compare-handler.process
+    events:
+      - schedule: rate(1 minute)
+
+  maintainS3:
+    handler: src/s3-maintain.process
+    events:
+      - schedule: rate(1 day)

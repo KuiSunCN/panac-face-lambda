@@ -1,0 +1,40 @@
+{
+  "name": "cgs-lambda",
+  "description": "A Serverless MySQL RDS query script",
+  "version": "1.0.0",
+  "author": "",
+  "license": "MIT",
+  "private": false,
+  "scripts": {
+    "start": "node main.js",
+    "test": "mocha",
+    "cov": "istanbul cover _mocha -- -R spec --timeout 5000 --recursive"
+  },
+  "dependencies": {
+    "archiver": "^2.1.1",
+    "aws-sdk": "^2.140.0",
+    "bcryptjs": "^2.4.0",
+    "encoding-japanese": "^1.0.29",
+    "iconv-lite": "^0.4.24",
+    "jsonwebtoken": "^7.2.1",
+    "multer": "^1.3.0",
+    "mysql": "^2.14.1",
+    "node-2fa": "^1.1.2",
+    "notp": "^2.0.3",
+    "serverless-apigw-binary": "^0.4.4",
+    "serverless-apigwy-binary": "^1.0.0",
+    "sqlstring": "^2.3.1",
+    "thirty-two": "^1.0.2"
+  },
+  "devDependencies": {
+    "body-parser": "^1.18.2",
+    "chai": "^4.1.2",
+    "chai-http": "^3.0.0",
+    "cors": "^2.8.4",
+    "express": "^4.16.2",
+    "js-yaml": "^3.10.0",
+    "mocha": "^5.0.4",
+    "mongoose": "^5.0.9",
+    "serverless-domain-manager": "^2.2.1"
+  }
+}

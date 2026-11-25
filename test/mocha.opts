@@ -1,0 +1,4 @@
+--require ./test/setup
+--globals global,path,chaiHttp,mysqlHelper
+--timeout 20000
+--slow 600
