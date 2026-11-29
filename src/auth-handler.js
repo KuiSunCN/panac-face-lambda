@@ -4,7 +4,10 @@ var Bcrypt = require("bcryptjs");
 var mysqlQuery = require('./lib/mysql-query')
 var notp = require('notp');
 var b32 = require('thirty-two');
-const aws = require('aws-sdk');
+const { SESClient, 
+        GetIdentityVerificationAttributesCommand, 
+        VerifyEmailIdentityCommand, 
+        SendEmailCommand } = require('@aws-sdk/client-ses');
 const respUtil = require('./lib/resp-util');
 
 const BAN_RULE = {
@@ -202,59 +205,62 @@ function authenticate (event, context, callback) {
  * @param payload {content:'content', title:'content'}
  * @returns {Promise<any>}
  */
-function sendValidMail (fromAddr, toAddr, ccAddr, bccAddr, payload) {
-    return new Promise((resolve, reject) => {
-        var s3secret = process.env.S3_SECRET.split(',');
-        aws.config.update({region: 'us-east-1'});
-        var ses = new aws.SES({
-            apiVersion: '2010-12-01',
-            accessKeyId: s3secret[0],
-            secretAccessKey: s3secret[1]
-        });
-        var checkAddr = [fromAddr].concat(toAddr).concat(ccAddr).concat(bccAddr);
-        checkAddr = checkAddr.filter(function(item, pos) {
-            return checkAddr.indexOf(item) == pos;
-        })
-        ses.getIdentityVerificationAttributes({ Identities: checkAddr }, (err, data) => {
-            if (err) {
-                // not a mail format
-                console.log(err);
-                reject(getErrRes(403, {"msg": msg.mailInvalid}));
-                return;
-            }
-            var va = data && data.VerificationAttributes ? data.VerificationAttributes : null;
+function sendValidMail(fromAddr, toAddr, ccAddr, bccAddr, payload) {
+    return new Promise(async (resolve, reject) => {
+        try {
+            const ses = new SESClient({
+                region: "us-east-1"
+            });
+
+            // 重複排除
+            let checkAddr = [...new Set([fromAddr, ...toAddr, ...ccAddr, ...bccAddr])];
+
+            // ① 認証情報を取得
+            const getRes = await ses.send(
+                new GetIdentityVerificationAttributesCommand({
+                    Identities: checkAddr
+                })
+            );
+
+            const va = getRes.VerificationAttributes || {};
+
             if (!va) {
-                reject(getErrRes(502, {"msg": msg.serviceErr}));
+                reject(getErrRes(502, { msg: msg.serviceErr }));
                 return;
             }
 
-            var notValidated = checkAddr.filter(addr => !va.hasOwnProperty(addr));
+            // ② 未登録アドレスをチェック
+            const notValidated = checkAddr.filter(addr => !va[addr]);
             if (notValidated.length > 0) {
-                // not yet verification
                 if (notValidated.length === 1) {
-                    ses.verifyEmailIdentity({
-                        EmailAddress: notValidated[0]
-                    }, function(err, data) {
-                        if (err) {
-                            console.log(err);
-                            reject(getErrRes(403, { "msg": msg.mailInvalid }));
-                        } else {
-                            reject(getErrRes(403, { "msg": msg.confirm }));
-                        }
-                    });
+                    try {
+                        await ses.send(
+                            new VerifyEmailIdentityCommand({
+                                EmailAddress: notValidated[0]
+                            })
+                        );
+                        reject(getErrRes(403, { msg: msg.confirm }));
+                    } catch (err) {
+                        console.log(err);
+                        reject(getErrRes(403, { msg: msg.mailInvalid }));
+                    }
                 } else {
-                    reject(getErrRes(403, { "msg": msg.notAvailable }));
+                    reject(getErrRes(403, { msg: msg.notAvailable }));
                 }
                 return;
             }
-            var validating = checkAddr.filter(addr => va[addr].VerificationStatus !== 'Success');
+
+            // ③ 認証ステータス確認
+            const validating = checkAddr.filter(
+                addr => va[addr].VerificationStatus !== "Success"
+            );
             if (validating.length > 0) {
-                // verification pending or failed
-                reject(getErrRes(403, { "msg": msg.confirming }));
+                reject(getErrRes(403, { msg: msg.confirming }));
                 return;
             }
 
-            var params = {
+            // ④ メール送信
+            const params = {
                 Destination: {
                     ToAddresses: toAddr || [],
                     BccAddresses: bccAddr || [],
@@ -274,13 +280,16 @@ function sendValidMail (fromAddr, toAddr, ccAddr, bccAddr, payload) {
                 },
                 Source: fromAddr
             };
-            // console.log(params)
-            ses.sendEmail(params, function(err, data) {
-                if (err) console.log(err, err.stack); // an error occurred
-                else     console.log(data);           // successful response
-                resolve(0);
-            });
-        })
+
+            const sendRes = await ses.send(new SendEmailCommand(params));
+            console.log(sendRes);
+
+            resolve(0);
+
+        } catch (err) {
+            console.log(err);
+            reject(err);
+        }
     });
 }
 
