@@ -1,29 +1,25 @@
 var mysqlQuery = require('../lib/mysql-query');
-const AWS = require('aws-sdk');
-const secret = process.env.S3_SECRET.split(',');
+const {
+  S3Client,
+  PutObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectCommand,
+} = require("@aws-sdk/client-s3");
 const bucket = process.env.S3_BUCKET.split(',');
 // const s3handlerFordynamoDB = require('./s3-handlerFordynamoDB');
 var respUtil = require('../lib/resp-util');
-const s3 = new AWS.S3({
-    region: 'ap-northeast-1',
-    accessKeyId: secret[0],
-    secretAccessKey: secret[1],
+const s3Client = new S3Client({
+  region: "ap-northeast-1", // 必要に応じてリージョンを指定してください
 });
-function sendImage (filename, buf) {
-    return new Promise((resolve, reject) => {
-        s3.upload({
-            Bucket: bucket[3],
-            Key: filename,
-            Body: buf,
-            ACL: 'public-read'
-        }).send((err, data) => {
-            if (err) {
-                reject(err);
-            } else {
-                resolve(data);
-            }
-        });
-    });
+
+async function sendImage(filename, buf) {
+  const command = new PutObjectCommand({
+    Bucket: bucket[3],
+    Key: filename,
+    Body: buf,
+  });
+
+  return await s3Client.send(command);
 }
 
 function getS3Key (s3path, shootTime = Math.round(new Date().valueOf())) {
@@ -124,30 +120,33 @@ exports.upload = async function (event, context, callback) {
 
 /**
  * 学習画像取得
- * @param {*} s3path 
+ * @param {*} s3path
  */
-async function getTranImageObject (s3path) {
-    return new Promise((resolve, reject) => {
-      s3.listObjects({
-        Bucket: bucket[3], 
-        Prefix: `${s3path}/`
-      }).promise().then((data) => {
-        const newKeys = data.Contents.map(item => item.Key)
-        resolve(newKeys);
-      }).catch(() => {
-        resolve(null);
-      });
+async function getTranImageObject(s3path) {
+  try {
+    const command = new ListObjectsV2Command({
+      Bucket: bucket[3],
+      Prefix: `${s3path}/`,
     });
+    const data = await s3Client.send(command);
+    const contents = data.Contents || [];
+    return contents.map((item) => item.Key);
+  } catch (err) {
+    console.error(err);
+    return null;
+  }
 }
-  
+
 /**
  * 学習画像から古い画像を削除
- * @param {*} key 
+ * @param {*} key
  */
-function deleteObject (key){
-    return s3.deleteObject({
-      Bucket: bucket[3],
-      Key: key
-    }).promise();
+async function deleteObject(key) {
+  const command = new DeleteObjectCommand({
+    Bucket: bucket[3],
+    Key: key,
+  });
+
+  return await s3Client.send(command);
 }
   

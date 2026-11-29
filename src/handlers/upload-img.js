@@ -1,28 +1,19 @@
-const AWS = require('aws-sdk');
-const secret = process.env.S3_SECRET.split(',');
+const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
 const bucket = process.env.S3_BUCKET.split(',');
 var respUtil = require('../lib/resp-util');
 
-function sendImage (filename, buf) {
-    return new Promise((resolve, reject) => {
-        const s3 = new AWS.S3({
-            region: 'ap-northeast-1',
-            accessKeyId: secret[0],
-            secretAccessKey: secret[1],
-        });
-        s3.upload({
-            Bucket: bucket[2],
-            Key: filename,
-            Body: buf,
-            ACL: 'public-read'
-        }).send((err, data) => {
-            if (err) {
-                reject(err);
-            } else {
-                resolve(data);
-            }
-        });
-    });
+const s3Client = new S3Client({
+  region: "ap-northeast-1",
+});
+
+async function sendImage(filename, buf) {
+  const command = new PutObjectCommand({
+    Bucket: bucket[2],
+    Key: filename,
+    Body: buf,
+  });
+
+  return await s3Client.send(command);
 }
 
 function getS3Key (camId, shootTime = Math.round(new Date().valueOf() / 1000)) {

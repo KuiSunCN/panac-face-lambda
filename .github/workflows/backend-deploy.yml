@@ -1,0 +1,86 @@
+# ================================
+# Backend Deploy Workflow
+# File: .github/workflows/deploy-backend.yml
+# ================================
+name: Deploy Backend
+
+on:
+  push:
+    branches:
+      - main
+      - release
+
+permissions:
+  id-token: write        # OIDC 用
+  contents: read         # コードアクセス用
+
+jobs:
+  backend-deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: ap-northeast-1
+      NODE_VERSION: 22
+      PROD_ROLE: arn:aws:iam::154026080468:role/GitActions
+      DEV_ROLE: arn:aws:iam::050224330273:role/GitActions
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect Environment
+        run: |
+          if [ "${GITHUB_REF_NAME}" = "release" ]; then
+            echo "SSM_PATH=/prod/bcore/monitor-face" >> $GITHUB_ENV
+            echo "COMM_SSM_PATH=/prod/bcore/comm" >> $GITHUB_ENV
+            echo "AWS_ROLE=${PROD_ROLE}" >> $GITHUB_ENV
+            echo "SLS_STAGE=prod" >> $GITHUB_ENV
+          else
+            echo "SSM_PATH=/dev/xpro/monitor-face" >> $GITHUB_ENV
+            echo "COMM_SSM_PATH=/dev/xpro/comm" >> $GITHUB_ENV
+            echo "AWS_ROLE=${DEV_ROLE}" >> $GITHUB_ENV
+            echo "SLS_STAGE=dev" >> $GITHUB_ENV
+          fi
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get Parameters from SSM
+        id: ssm
+        run: |
+          jwt_secret=$(aws ssm get-parameter --name "$COMM_SSM_PATH/jwt_secret" --with-decryption --query "Parameter.Value" --output text)
+          stage=$(aws ssm get-parameter --name "$COMM_SSM_PATH/stage" --with-decryption --query "Parameter.Value" --output text)
+          SLS_ACCESS_KEY=$(aws ssm get-parameter --name "$COMM_SSM_PATH/SLS_ACCESS_KEY" --with-decryption --query "Parameter.Value" --output text)
+          S3_BUCKET=$(aws ssm get-parameter --name "$SSM_PATH/S3_BUCKET" --with-decryption --query "Parameter.Value" --output text)
+          mysql_connstr=$(aws ssm get-parameter --name "$SSM_PATH/mysql_connstr" --with-decryption --query "Parameter.Value" --output text)
+
+          echo "::add-mask::$jwt_secret"
+          echo "::add-mask::$stage"
+          echo "::add-mask::$SLS_ACCESS_KEY"
+          echo "::add-mask::$S3_BUCKET"
+          echo "::add-mask::$mysql_connstr"
+
+          echo "jwt_secret=$jwt_secret" >> $GITHUB_ENV
+          echo "stage=$stage" >> $GITHUB_ENV
+          echo "SLS_ACCESS_KEY=$SLS_ACCESS_KEY" >> $GITHUB_OUTPUT
+          echo "S3_BUCKET=$S3_BUCKET" >> $GITHUB_ENV
+          echo "mysql_connstr=$mysql_connstr" >> $GITHUB_ENV
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Backend Install
+        working-directory: .
+        run: npm install
+
+      - name: Deploy Backend (Serverless)
+        working-directory: .
+        env:
+          SLS_ACCESS_KEY: ${{ steps.ssm.outputs.SLS_ACCESS_KEY }}
+        run: |
+          npx serverless deploy --stage ${{ env.SLS_STAGE }} --force

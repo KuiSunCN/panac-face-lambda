@@ -1,5 +1,5 @@
 const mysqlQuery = require('../lib/mysql-query');
-const aws = require('aws-sdk');
+const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
 const parser = require('../lib/multi-parser');
 const authUtil = require('../lib/auth-util');
 const respUtil = require('../lib/resp-util');
@@ -353,35 +353,51 @@ exports.postHistIOS = function (event, context, callback) {
 }
 }
 
-exports.postImgIOS = function (event, context, callback) {
-  var buffer = parser.parseAndReturnFiles(event)[0];
-  var capture = (typeof event.body === 'string') ? JSON.parse(event.body) : event.body
-  if (!capture.cap_id || !buffer){
-    respUtil.resp400Plain("履歴IDまたイメージが空です。");
-  }else{
-    var secret = process.env.S3_SECRET.split(',');
-    var bucket = process.env.S3_BUCKET.split(',');
-    const s3 = new aws.S3({
-      accessKeyId: secret[0],
-      secretAccessKey: secret[1]
-    })
-    const filename = 'F_' + new Date().getTime() + '_' + Math.random().toString(36).substr(2, 5);
-    s3.upload({
+exports.postImgIOS = async function (event, context, callback) {
+  const buffer = parser.parseAndReturnFiles(event)[0];
+  const capture =
+    typeof event.body === "string" ? JSON.parse(event.body) : event.body;
+
+  if (!capture || !capture.cap_id || !buffer) {
+    return respUtil.resp400Plain("履歴IDまたイメージが空です。");
+  }
+
+  const secret = (process.env.S3_SECRET || "").split(",");
+  const bucket = (process.env.S3_BUCKET || "").split(",");
+
+  const s3Client = new S3Client({
+    region: process.env.AWS_REGION || "ap-northeast-1",
+  });
+
+  const filename =
+    "F_" +
+    new Date().getTime() +
+    "_" +
+    Math.random().toString(36).substr(2, 5);
+
+  try {
+    const command = new PutObjectCommand({
       Bucket: bucket[0],
       Key: filename,
-      Body: buffer
-    }).send((err, data) => {
-      if (err) {
-        respUtil.resp400Plain("イメージをサーバへの登録は失敗しました。");
-      }else{
-        var sql = "UPDATE captured_record SET img_path = '" + filename + "' where id = '" + capture.cap_id + "'";
-        mysqlQuery.getCustomQueryResult(sql).then((result) => {
-          respUtil.resp200Plain(context, '');
-        });
-      }
+      Body: buffer,
     });
+
+    await s3Client.send(command);
+
+    const sql =
+      "UPDATE captured_record SET img_path = '" +
+      filename +
+      "' where id = '" +
+      capture.cap_id +
+      "'";
+    await mysqlQuery.getCustomQueryResult(sql);
+
+    return respUtil.resp200Plain(context, "");
+  } catch (err) {
+    console.error(err);
+    return respUtil.resp400Plain("イメージをサーバへの登録は失敗しました。");
   }
-}
+};
 
 function getSqlCreateHistory(empInfo, camSetting, capture, time) {
   return "INSERT INTO captured_record (emp_id,remarks,emp_name,emp_name_en,gender,birthdate,"

@@ -1,25 +1,52 @@
-var mysql = require('mysql');
-var SqlString = require('sqlstring');
-var resp = require('./resp-util');
+// mysql2 に変更
+const mysql = require('mysql2');
+const SqlString = require('sqlstring');
+const resp = require('./resp-util');
 
 exports.Max_Sql_Len = 200000;
 
-var singleQuery = function(sql, context) {
-  var arrConnStr = process.env.mysql_connstr;
-  var pool = mysql.createPool(arrConnStr);
+// 共通 Pool（毎回作ると無駄なので最適化）
+let pool;
+function getPool() {
+  if (!pool) {
+    const arrConnStr = process.env.mysql_connstr.split(',');
+    // pool = mysql.createPool({ ...JSON.parse(arrConnStr[0]), waitForConnections: true });
+      const url = new URL(arrConnStr[0]);
 
-  var returnError = function(context, err) {
-    resp.resp400(context, err);
+      pool = mysql.createPool({
+        host: url.hostname,
+        user: url.username,
+        password: url.password,
+        database: url.pathname.replace('/', ''),
+        port: url.port || 3306,
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 0
+      });
   }
+  return pool;
+}
 
-  pool.getConnection(function(err, connection) {
+// ----------------------------------------------------
+// 単発 Query 実行
+// ----------------------------------------------------
+const singleQuery = function (sql, context) {
+  const pool = getPool();
+
+  const returnError = (context, err) => {
+    resp.resp400(context, err);
+  };
+
+  pool.getConnection((err, connection) => {
     if (err) {
       console.log(err);
       returnError(context, err);
       return;
     }
-    connection.query(sql, '', function (err, results, fields) {
-      connection.destroy();
+
+    connection.query(sql, (err, results) => {
+      connection.release(); // mysql2 は release を使用
+
       if (err) {
         console.log(err);
         returnError(context, err);
@@ -28,97 +55,73 @@ var singleQuery = function(sql, context) {
       }
     });
   });
-}
+};
 
-var getQueryResult = function(sql) {
-  var arrConnStr = process.env.mysql_connstr;
+// ----------------------------------------------------
+// Promise Query
+// ----------------------------------------------------
+const getQueryResult = function (sql) {
+  const pool = getPool();
+
   return new Promise((resolve, reject) => {
-    var pool = mysql.createPool(arrConnStr);
-    pool.getConnection(function(err, connection) {
+    pool.getConnection((err, connection) => {
       if (err) {
         console.log(err);
-        reject(null);
+        reject(err);
+        return;
       }
-      connection.query(sql, '', function (err, results, fields) {
-        connection.destroy();
+
+      connection.query(sql, (err, results) => {
+        connection.release();
+
         if (err) {
           console.log(err);
-          reject(null);
+          reject(err);
         } else {
           resolve(results);
         }
       });
     });
-  })
-}
-
-exports.globalQuery = function(sql, context) {
-  singleQuery(sql, context)
-}
-exports.customQuery = function(sql, context) {
-  singleQuery(sql, context)
-}
-
-exports.getGlobalQueryResult = function(sql) {
-  return getQueryResult(sql)
-}
-
-function nextQuery(arrSql) {
-  return arrSql.reduce((p, sql) => {
-    return p.then(() => getQueryResult(sql));
-  }, Promise.resolve());
-}
-
-exports.globalQueries = function (sqlArray, context) {
-  nextQuery(sqlArray).then(() => {
-    resp.resp200(context, 'ok');
-  }).catch((err) => {
-    console.log(err);
-    resp.resp400(context, 'system error');
   });
 };
 
-exports.globalQueriesNoReturn = function (sqlArray, context) {
-  return nextQuery(sqlArray)
+exports.globalQuery = (sql, context) => singleQuery(sql, context);
+exports.customQuery = (sql, context) => singleQuery(sql, context);
+exports.getGlobalQueryResult = (sql) => getQueryResult(sql);
+exports.getCustomQueryResult = (sql) => getQueryResult(sql);
+
+// ----------------------------------------------------
+// SQL 整形ツール類
+// ----------------------------------------------------
+exports.formatSql = (pattern, ...params) => {
+  return SqlString.format(pattern, params);
 };
 
-exports.getCustomQueryResult = function(sql) {
-  return getQueryResult(sql)
-}
-
-exports.formatSql = function(pattern, ...params) {
-  return SqlString.format(pattern, params);
-}
-
-exports.formatParam = function(param) {
+exports.formatParam = (param) => {
   return SqlString.escape(param);
-}
+};
 
-exports.formatInStr = function(inStr) {
-  if (typeof inStr == 'string') {
+exports.formatInStr = (inStr) => {
+  if (typeof inStr === 'string') {
     return inStr.split(',').map(str => SqlString.escape(str)).join(',');
   } else {
     return inStr;
   }
-}
+};
 
+// ----------------------------------------------------
+// 連続実行トランザクション
+// ----------------------------------------------------
 function execSelfCommit(conn, sql) {
   return new Promise((resolve, reject) => {
     conn.beginTransaction((err) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      conn.query(sql, '', function (err, results, fields) {
-        if (err) {
-          reject(err);
-          return;
-        }
+      if (err) return reject(err);
+
+      conn.query(sql, (err, results) => {
+        if (err) return reject(err);
+
         conn.commit((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
+          if (err) return reject(err);
           resolve(results);
         });
       });
@@ -130,39 +133,41 @@ function execNext(conn, sqlArray) {
   return new Promise((resolve, reject) => {
     const sql = sqlArray.pop();
     const arrayLeft = sqlArray;
-    if (!sql) {
-      resolve(1);
-    }
-    execSelfCommit(conn, sql)
-    .then((result) => {
-      execNext(conn, arrayLeft).then((arrayLeftThen) => {
-        resolve(arrayLeftThen);
-      }).catch((err) => {
-        reject(err);
-      });
-    }).catch((err) => {
-      reject(err);
-    });
-  })
-}
 
-exports.execAll = function(sqlArray) {
-  return new Promise((resolve, reject) => {
-    var arrConnStr = process.env.mysql_connstr;
-    var pool = mysql.createPool(arrConnStr);
-    pool.getConnection(function(err, connection) {
-      if (err) {
-        reject(err);
-      } else {
-        execNext(connection, sqlArray).then(() => {
-          connection.destroy();
-          if (err) {
-            reject(err);
-          } else {
-            resolve(1);
-          }
-        })
-      }
-    });
+    if (!sql) return resolve(1);
+
+    execSelfCommit(conn, sql)
+      .then(() => {
+        execNext(conn, arrayLeft)
+          .then(resolve)
+          .catch(reject);
+      })
+      .catch(reject);
   });
 }
+
+// ----------------------------------------------------
+// 全 SQL を順次実行
+// ----------------------------------------------------
+exports.execAll = function (sqlArray) {
+  const pool = getPool();
+
+  return new Promise((resolve, reject) => {
+    pool.getConnection((err, connection) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+
+      execNext(connection, sqlArray)
+        .then(() => {
+          connection.release();
+          resolve(1);
+        })
+        .catch((err) => {
+          connection.release();
+          reject(err);
+        });
+    });
+  });
+};

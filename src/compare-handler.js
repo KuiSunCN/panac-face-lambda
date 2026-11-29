@@ -1,28 +1,31 @@
-const AWS = require('aws-sdk');
+const {
+  S3Client,
+  GetObjectCommand,
+  ListObjectsV2Command,
+} = require("@aws-sdk/client-s3");
+const {
+  RekognitionClient,
+  CompareFacesCommand,
+  DetectFacesCommand,
+} = require("@aws-sdk/client-rekognition");
+const { SESClient, SendEmailCommand } = require("@aws-sdk/client-ses");
 const capobj = require('./handlers/capture-history');
 const emp = require('./handlers/emp-master');
 const user = require('./handlers/user-master');
 var moment = require('moment');
-const secret = process.env.S3_SECRET.split(',');
 const bucket = process.env.S3_BUCKET.split(',');
 const http = require('http');
 var mysqlQuery = require('./lib/mysql-query');
-const s3 = new AWS.S3({
-  region: 'ap-northeast-1',
-  accessKeyId: secret[0],
-  secretAccessKey: secret[1],
+const s3Client = new S3Client({
+  region: "ap-northeast-1",
 });
 
-const rekognition = new AWS.Rekognition({
-  accessKeyId: secret[0],
-  secretAccessKey: secret[1],
-  region: "ap-northeast-1"
+const rekognitionClient = new RekognitionClient({
+  region: "ap-northeast-1",
 });
 
-const ses = new AWS.SES({
-  accessKeyId: secret[0],
-  secretAccessKey: secret[1],
-  region: "us-east-1"
+const sesClient = new SESClient({
+  region: "us-east-1",
 });
 
 /**
@@ -192,35 +195,37 @@ async function strReplace (src,cap){
   result = result.replace("{remarks}",cap.remarks);
   return result;
 }
+
 /**
  * 顔認証NG、メール送信
  */
-async function sendMail(from,to,subject,body){
-  return new Promise((resolve, reject) => {
-    var params = {
+async function sendMail(from, to, subject, body) {
+  try {
+    const command = new SendEmailCommand({
       Destination: {
-        BccAddresses: to
+        BccAddresses: to,
       },
       Message: {
-          Body: {
-              Text: {
-                  Charset: "UTF-8",
-                  Data: body
-              }
+        Body: {
+          Text: {
+            Charset: "UTF-8",
+            Data: body,
           },
-          Subject: {
-              Charset: "UTF-8",
-              Data: subject
-          }
+        },
+        Subject: {
+          Charset: "UTF-8",
+          Data: subject,
+        },
       },
-      Source: from
-    };
-    ses.sendEmail(params, function(err, data) {
-      if (err) console.log(err, err.stack); 
-      else     console.log(data);  
-      resolve(0);
+      Source: from,
     });
-  });
+    const data = await sesClient.send(command);
+    console.log(data);
+    return 0;
+  } catch (err) {
+    console.log(err, err.stack);
+    return 0;
+  }
 }
 
 /**
@@ -437,39 +442,40 @@ function checkFaceByAWS(capImgsName){
     });
   });
 }
+
 /**
  * rekognition 顔比較
- * @param {*} tagetImage 
- * @param {*} sourceImage 
+ * @param {*} tagetImage
+ * @param {*} sourceImage
  */
-function faceComparison(tagetImage,sourceImage){
+async function faceComparison(tagetImage, sourceImage) {
   console.log("function : faceComparison");
-  return new Promise((resolve, reject) => {
-    var params = {
-      SimilarityThreshold: 0, 
+  try {
+    const command = new CompareFacesCommand({
+      SimilarityThreshold: 0,
       SourceImage: {
-       S3Object: {
-        Bucket: bucket[1], 
-        Name: sourceImage
-       }
-      }, 
+        S3Object: {
+          Bucket: bucket[1],
+          Name: sourceImage,
+        },
+      },
       TargetImage: {
-       S3Object: {
-        Bucket: bucket[3], 
-        Name: tagetImage
-       }
-      }
-    };
-    rekognition.compareFaces(params).promise().then((data) => {
-      console.log("function : compareFaces");
-      let result = {};
-      result.sim = data.FaceMatches[0].Similarity;
-      resolve(result);
-    }).catch((err) => {
-      resolve(err);
+        S3Object: {
+          Bucket: bucket[3],
+          Name: tagetImage,
+        },
+      },
     });
-  });
+    const data = await rekognitionClient.send(command);
+    console.log("function : compareFaces");
+    const result = {};
+    result.sim = data.FaceMatches?.[0]?.Similarity;
+    return result;
+  } catch (err) {
+    return err;
+  }
 }
+
 /**
  * imgをソート
  * @param {*} time
@@ -497,37 +503,36 @@ function keysort(key,sortType){
 
 /**
  * 顔検知
- * @param {*} capImgsName 
+ * @param {*} capImgsName
  */
-function facialAnalysis (key) {
+async function facialAnalysis(key) {
   console.log("function : facialAnalysis");
-  return new Promise((resolve, reject) => {
-    var params = {
+  try {
+    const command = new DetectFacesCommand({
       Attributes: ["ALL"],
       Image: {
-          S3Object: {
-              Bucket: bucket[1], 
-              Name: key
-          }
-      }
-    };
-    rekognition.detectFaces(params).promise().then((data) => {
-      console.log("function : detectFaces");
-      let result = {};
-      let faceD = data.FaceDetails.filter((face) => face.Confidence >= 98);
-      result.img = key;
-      result.ci = faceD[0] && faceD[0].Confidence ? '1' : '0';
-      if (faceD[0] && faceD[0].Emotions) {
-        result.happy = faceD[0].Emotions;
-      } else{
-        result.happy = null;
-      }
-      resolve(result);
-    }).catch((err) => {
-      console.log("err :" + err);
-      resolve(err);
+        S3Object: {
+          Bucket: bucket[1],
+          Name: key,
+        },
+      },
     });
-  });
+    const data = await rekognitionClient.send(command);
+    console.log("function : detectFaces");
+    const result = {};
+    const faceD = (data.FaceDetails || []).filter((face) => face.Confidence >= 98);
+    result.img = key;
+    result.ci = faceD[0] && faceD[0].Confidence ? "1" : "0";
+    if (faceD[0] && faceD[0].Emotions) {
+      result.happy = faceD[0].Emotions;
+    } else {
+      result.happy = null;
+    }
+    return result;
+  } catch (err) {
+    console.log("err :" + err);
+    return err;
+  }
 }
 
 /**
@@ -564,36 +569,38 @@ function getS3KeysTemp(camId, unixtime, befor,after) {
 
 /**
  * S3から画像ファイル存在か判断
- * @param {*} key 
+ * @param {*} key
  */
-function getImageObject (key) {
-  return new Promise((resolve, reject) => {
-    s3.getObject({
-      Bucket: bucket[1], 
-      Key: key
-    }).promise().then((data) => {
-      resolve(key);
-    }).catch(() => {
-      resolve(null);
+async function getImageObject(key) {
+  try {
+    const command = new GetObjectCommand({
+      Bucket: bucket[1],
+      Key: key,
     });
-  });
+    await s3Client.send(command);
+    return key;
+  } catch (err) {
+    return null;
+  }
 }
 
 /**
  * 学習画像取得
- * @param {*} camId 
- * @param {*} folder 
+ * @param {*} id
+ * @param {*} remarks
+ * @param {*} folder
  */
-async function getTranImageObject (id, remarks, folder) {
-  return new Promise((resolve, reject) => {
-    s3.listObjects({
-      Bucket: bucket[3], 
-      Prefix: `${folder}/${remarks != '' && remarks != null ? remarks : 'CB_' + id}/`
-    }).promise().then((data) => {
-      const newKeys = data.Contents.map(item => item.Key)
-      resolve(newKeys);
-    }).catch(() => {
-      resolve(null);
+async function getTranImageObject(id, remarks, folder) {
+  try {
+    const prefix = `${folder}/${remarks != "" && remarks != null ? remarks : "CB_" + id}/`;
+    const command = new ListObjectsV2Command({
+      Bucket: bucket[3],
+      Prefix: prefix,
     });
-  });
+    const data = await s3Client.send(command);
+    const contents = data.Contents || [];
+    return contents.map((item) => item.Key);
+  } catch (err) {
+    return null;
+  }
 }

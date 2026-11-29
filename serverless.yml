@@ -3,16 +3,36 @@ service: monitorFM
 
 provider:
   name: aws
-  runtime: nodejs10.x
-  memorySize: 1024
-  timeout: 60
+  runtime: nodejs22.x
+  memorySize: 2048
+  timeout: 120
   region: ap-northeast-1
+  role: arn:aws:iam::${aws:accountId}:role/Lambda_monitor_face_role_Cust
+
+  vpc:
+    subnetIds: ${self:custom.vpcConfig.${sls:stage}.subnetIds}
+    securityGroupIds: ${self:custom.vpcConfig.${sls:stage}.securityGroupIds}
+
   environment:
     TZ: 'Asia/Tokyo'
     mysql_connstr: ${env:mysql_connstr}
     jwt_secret: ${env:jwt_secret}
-    S3_SECRET: ${env:S3_SECRET}
     S3_BUCKET: ${env:S3_BUCKET}     
+
+custom:
+  vpcConfig:
+    dev:
+      subnetIds:
+        - subnet-09b8f911978042cab # テスト環境用サブネット1
+        - subnet-0c30869cadf6f20a9 # テスト環境用サブネット2
+      securityGroupIds:
+        - sg-0ffb9cdabb5bf28ab      # テスト環境用セキュリティグループ
+    prod:
+      subnetIds:
+        - subnet-0c815a672a30fdf39 # 本番環境用サブネット1
+        - subnet-01f91cf3daba22d3d # 本番環境用サブネット2
+      securityGroupIds:
+        - sg-044e9465ca59393f5     # 本番環境用セキュリティグループ
 
 functions:
 
