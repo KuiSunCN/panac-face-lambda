@@ -145,3 +145,82 @@ exports.getObjectList = async function () {
 
   return allKeys;
 };
+
+exports.getEmpImage = function (id, serverId) {
+  return new Promise((resolve, reject) => {
+    const result = {};
+    listTranImageObject(id, serverId)
+      .then((keys) => {
+        const targetKeys = keys || [];
+        Promise.all(targetKeys.map((key) => getTranImageObject(key)))
+          .then((results) => {
+            results.forEach((item) => {
+              if (item && item.time) {
+                result[item.time] = item.buffer;
+              }
+            });
+            resolve(result);
+          })
+          .catch(reject);
+      })
+      .catch(reject);
+  });
+};
+
+function listTranImageObject(emp_id, folder) {
+  return new Promise((resolve) => {
+    const command = new ListObjectsV2Command({
+      Bucket: bucket[3],
+      Prefix: `${folder}/${emp_id}/`,
+    });
+
+    s3
+      .send(command)
+      .then((data) => {
+        const contents = data.Contents || [];
+        const newKeys = contents
+          .map((item) => item.Key)
+          .filter(
+            (name) =>
+              name &&
+              (name.indexOf(".jpg") > 0 ||
+                name.indexOf(".jpeg") > 0 ||
+                name.indexOf(".png") > 0)
+          );
+        resolve(newKeys);
+      })
+      .catch((err) => {
+        console.error(err);
+        resolve(null);
+      });
+  });
+}
+
+function getTranImageObject(key) {
+  return new Promise((resolve) => {
+    const command = new GetObjectCommand({
+      Bucket: bucket[3],
+      Key: key,
+    });
+
+    s3
+      .send(command)
+      .then(async (data) => {
+        try {
+          const bytes = await data.Body.transformToByteArray();
+          resolve({
+            time: key.split("/")[2].split(".")[0],
+            buffer: Buffer.from(bytes).toString("base64"),
+          });
+        } catch (err) {
+          console.error(err);
+          resolve({ time: null });
+        }
+      })
+      .catch(() => {
+        resolve({
+          time: null,
+        });
+      });
+  });
+}
